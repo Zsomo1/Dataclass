@@ -63,6 +63,35 @@ class DataclassReader:
         if possible_keys:
             return possible_keys[0]
 
+    @staticmethod
+    def _normalize_column_name(name):
+        return ''.join(name.split()).lower()
+
+    def _get_alias_key(self, field, aliases, row):
+        """Return the single CSV header that matches the field name or one of
+        its aliases (ignoring case and whitespace), or None if none matches.
+        Raises ValueError if more than one header matches."""
+        if isinstance(aliases, str):
+            aliases = [aliases]
+
+        candidates = {self._normalize_column_name(field.name)}
+        candidates.update(self._normalize_column_name(a) for a in aliases)
+
+        matches = [
+            header
+            for header in row.keys()
+            if isinstance(header, str)
+            and self._normalize_column_name(header) in candidates
+        ]
+
+        if len(matches) > 1:
+            conflicting = ', '.join(f'`{h}`' for h in matches)
+            raise ValueError(
+                f'Multiple columns match the field `{field.name}`: {conflicting}.'
+            )
+
+        return matches[0] if matches else None
+
     def _get_value(self, row, field):
         is_field_mapped = False
 
@@ -73,7 +102,13 @@ class DataclassReader:
             else:
                 key = field.name
 
-            if key in row.keys():
+            aliases = field.metadata.get('aliases')
+
+            if aliases and not is_field_mapped:
+                alias_key = self._get_alias_key(field, aliases, row)
+                key = alias_key if alias_key is not None else key
+                value = row[key]
+            elif key in row.keys():
                 value = row[key]
             else:
                 possible_key = self._get_possible_keys(field.name, row)
