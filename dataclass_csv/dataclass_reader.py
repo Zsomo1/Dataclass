@@ -9,6 +9,13 @@ from .field_mapper import FieldMapper
 from .exceptions import CsvValueError
 
 
+_ON_EMPTY_OPTIONS = ('default', 'none', 'error')
+
+# Marker returned by `_get_value` when an empty cell must become `None`
+# without any further conversion (`on_empty='none'`).
+_EMPTY_AS_NONE = object()
+
+
 class DataclassReader:
     def __init__(
         self,
@@ -28,6 +35,8 @@ class DataclassReader:
         if cls is None or not dataclasses.is_dataclass(cls):
             raise ValueError('cls argument needs to be a dataclass.')
 
+        self._validate_on_empty_options(cls)
+
         self.cls = cls
         self.optional_fields = self._get_optional_fields()
         self.field_mapping = {}
@@ -35,6 +44,29 @@ class DataclassReader:
         self.reader = csv.DictReader(
             f, fieldnames, restkey, restval, dialect, *args, **kwds
         )
+
+    @staticmethod
+    def _validate_on_empty_options(cls):
+        for field in dataclasses.fields(cls):
+            on_empty = field.metadata.get('on_empty')
+            if on_empty is not None and on_empty not in _ON_EMPTY_OPTIONS:
+                allowed = ', '.join(repr(o) for o in _ON_EMPTY_OPTIONS)
+                raise ValueError(
+                    f'Invalid on_empty option {on_empty!r} for the field '
+                    f'`{field.name}`. Allowed values: {allowed}.'
+                )
+
+    def _handle_empty_value(self, field, on_empty):
+        """Apply the `on_empty` option of a field to an empty cell."""
+        if on_empty == 'none':
+            return _EMPTY_AS_NONE
+        if on_empty == 'default':
+            if field.name in self.optional_fields:
+                return self._get_default_value(field)
+            raise ValueError(
+                f'The field `{field.name}` is empty and has no default value.'
+            )
+        raise ValueError(f'The field `{field.name}` must not be empty.')
 
     def _get_optional_fields(self):
         return [
@@ -124,6 +156,10 @@ class DataclassReader:
                     keyerror_message = f'The value for the mapped column `{key}` is missing in the CSV file'
                 raise KeyError(keyerror_message)
         else:
+            on_empty = field.metadata.get('on_empty')
+            if on_empty is not None and value == '':
+                return self._handle_empty_value(field, on_empty)
+
             if not value and field.name in self.optional_fields:
                 return self._get_default_value(field)
             elif not value and field.name not in self.optional_fields:
@@ -180,6 +216,10 @@ class DataclassReader:
                 value = self._get_value(row, field)
             except ValueError as ex:
                 raise CsvValueError(ex, line_number=self.reader.line_num) from None
+
+            if value is _EMPTY_AS_NONE:
+                values.append(None)
+                continue
 
             if not value and field.default is None:
                 values.append(None)
