@@ -297,8 +297,35 @@ class DataclassReader:
                     line_number=self.reader.line_num,
                 ) from e
             else:
+                try:
+                    self._validate_range(field, transformed_value)
+                except ValueError as ex:
+                    raise CsvValueError(ex, line_number=self.reader.line_num) from None
                 values.append(transformed_value)
         return self.cls(*values)
+
+    @staticmethod
+    def _validate_range(field, value):
+        """Raise a ValueError if a numeric value is outside the field's
+        `min`/`max` range (given in the field's metadata)."""
+        if value is None or isinstance(value, bool):
+            return
+        if not isinstance(value, (int, float)):
+            return
+
+        minimum = field.metadata.get('min')
+        maximum = field.metadata.get('max')
+
+        if minimum is not None and value < minimum:
+            raise ValueError(
+                f'The value {value} of the field `{field.name}` is less than '
+                f'the allowed minimum ({minimum}).'
+            )
+        if maximum is not None and value > maximum:
+            raise ValueError(
+                f'The value {value} of the field `{field.name}` is greater than '
+                f'the allowed maximum ({maximum}).'
+            )
 
     def __next__(self):
         row = next(self.reader)
