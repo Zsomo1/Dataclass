@@ -16,6 +16,30 @@ _ON_EMPTY_OPTIONS = ('default', 'none', 'error')
 _EMPTY_AS_NONE = object()
 
 
+class _RawRowTracker:
+    """Wraps a csv.reader and remembers the last raw row it returned, so the
+    number of values in a row can be compared with the number of columns."""
+
+    def __init__(self, reader):
+        self._reader = reader
+        self.last_row = None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self.last_row = next(self._reader)
+        return self.last_row
+
+    @property
+    def line_num(self):
+        return self._reader.line_num
+
+    @property
+    def dialect(self):
+        return self._reader.dialect
+
+
 class DataclassReader:
     def __init__(
         self,
@@ -44,6 +68,8 @@ class DataclassReader:
         self.reader = csv.DictReader(
             f, fieldnames, restkey, restval, dialect, *args, **kwds
         )
+        self._raw_reader = _RawRowTracker(self.reader.reader)
+        self.reader.reader = self._raw_reader
 
     @staticmethod
     def _validate_on_empty_options(cls):
@@ -276,7 +302,21 @@ class DataclassReader:
 
     def __next__(self):
         row = next(self.reader)
+        self._validate_row_length()
         return self._process_row(row)
+
+    def _validate_row_length(self):
+        """Raise an error if the last row has more or fewer values than the
+        number of columns."""
+        expected = len(self.reader.fieldnames)
+        actual = len(self._raw_reader.last_row)
+        if actual != expected:
+            kind = 'more' if actual > expected else 'fewer'
+            raise CsvValueError(
+                f'The row has {kind} values ({actual}) than the number of '
+                f'columns ({expected}).',
+                line_number=self.reader.line_num,
+            )
 
     def __iter__(self):
         return self
