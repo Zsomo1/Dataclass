@@ -8,6 +8,12 @@ from typing import Union
 from .field_mapper import FieldMapper
 from .exceptions import CsvValueError
 
+def recognize_column_name_(name):
+    result = ''
+    for c in name:
+        if c != ' ':
+            result = result + c
+    return result.lower()
 
 class DataclassReader:
     def __init__(
@@ -73,7 +79,23 @@ class DataclassReader:
             else:
                 key = field.name
 
-            if key in row.keys():
+            if 'aliases' in field.metadata and not is_field_mapped:
+                nevek = [recognize_column_name_(field.name)]
+                for a in field.metadata['aliases']:
+                    nevek.append(recognize_column_name_(a))
+
+                talalatok = []
+                for header in row.keys():
+                    if header is not None:
+                        if recognize_column_name_(header) in nevek:
+                            talalatok.append(header)
+
+                if len(talalatok) > 1:
+                    raise ValueError(f'A {field.name} mezohoz tobb oszlop is illik: {", ".join(talalatok)}')
+                if len(talalatok) == 0:
+                    raise KeyError(field.name)
+                value = row[talalatok[0]]
+            elif key in row.keys():
                 value = row[key]
             else:
                 possible_key = self._get_possible_keys(field.name, row)
