@@ -8,12 +8,31 @@ from typing import Union
 from .field_mapper import FieldMapper
 from .exceptions import CsvValueError
 
+_EXTRA = object()
+_MISSING = object()
+
+
 def recognize_column_name_(name):
-    result = ''
-    for c in name:
-        if c != ' ':
-            result = result + c
-    return result.lower()
+    return name.replace(' ', '').lower()
+
+
+def _alias_names(field, aliases):
+    names = set()
+    names.add(recognize_column_name_(field.name))
+    for alias in aliases:
+        names.add(recognize_column_name_(alias))
+    return names
+
+
+def _matching_headers(row, names):
+    matches = []
+    for header in row:
+        if not isinstance(header, str):
+            continue
+        if recognize_column_name_(header) in names:
+            matches.append(header)
+    return matches
+
 
 class DataclassReader:
     def __init__(
@@ -38,14 +57,14 @@ class DataclassReader:
             if 'on_empty' in f_.metadata:
                 opcio = f_.metadata['on_empty']
                 if opcio != 'default' and opcio != 'none' and opcio != 'error':
-                    raise ValueError('Hibas on_empty ertek: ' + str(opcio))
+                    raise ValueError('Hibas on_empty ertek a ' + f_.name + ' mezonel: ' + str(opcio))
 
         self.cls = cls
         self.optional_fields = self._get_optional_fields()
         self.field_mapping = {}
 
         self.reader = csv.DictReader(
-            f, fieldnames, None, None, dialect, *args, **kwds
+            f, fieldnames, _EXTRA, _MISSING, dialect, *args, **kwds
         )
 
     def _get_optional_fields(self):
@@ -86,21 +105,20 @@ class DataclassReader:
                 key = field.name
 
             if 'aliases' in field.metadata and not is_field_mapped:
-                nevek = [recognize_column_name_(field.name)]
-                for a in field.metadata['aliases']:
-                    nevek.append(recognize_column_name_(a))
+                aliases = field.metadata['aliases']
+                if isinstance(aliases, str):
+                    aliases = [aliases]
 
-                talalatok = []
-                for header in row.keys():
-                    if header is not None:
-                        if recognize_column_name_(header) in nevek:
-                            talalatok.append(header)
+                names = _alias_names(field, aliases)
+                matches = _matching_headers(row, names)
 
-                if len(talalatok) > 1:
-                    raise ValueError(f'A {field.name} mezohoz tobb oszlop is illik: {", ".join(talalatok)}')
-                if len(talalatok) == 0:
+                if len(matches) > 1:
+                    raise ValueError('A ' + field.name + ' mezohoz tobb oszlop is illik: ' + ', '.join(matches))
+                if len(matches) == 0:
                     raise KeyError(field.name)
-                value = row[talalatok[0]]
+
+                value = row[matches[0]]
+                
             elif key in row.keys():
                 value = row[key]
             else:
@@ -119,15 +137,16 @@ class DataclassReader:
         else:
             if value == '' and 'on_empty' in field.metadata:
                 opcio = field.metadata['on_empty']
+
                 if opcio == 'none':
                     return None
-                elif opcio == 'default':
+
+                if opcio == 'default':
                     if field.name in self.optional_fields:
                         return self._get_default_value(field)
-                    else:
-                        raise ValueError(f'A {field.name} mezo ures es nincs alapertelmezett erteke')
-                else:
-                    raise ValueError(f'A {field.name} mezo nem lehet ures')
+                    raise ValueError('A ' + field.name + ' mezo ures es nincs alapertelmezett erteke')
+
+                raise ValueError('A ' + field.name + ' mezo nem lehet ures')
             if not value and field.name in self.optional_fields:
                 return self._get_default_value(field)
             elif not value and field.name not in self.optional_fields:
@@ -248,22 +267,24 @@ class DataclassReader:
 
     def __next__(self):
         row = next(self.reader)
+        self._check_row_length(row)
+        return self._process_row(row)
+
+    def _check_row_length(self, row):
         oszlopok_szama = len(self.reader.fieldnames)
 
-        if None in row:
-            ertekek_szama = oszlopok_szama + len(row[None])
+        if _EXTRA in row:
+            ertekek_szama = oszlopok_szama + len(row[_EXTRA])
             raise CsvValueError('Tul sok ertek a sorban: ' + str(ertekek_szama) + ', de ' + str(oszlopok_szama) + ' kellene', line_number=self.reader.line_num)
-        
-        hianyzo = 0
 
+        hianyzo = 0
         for v in row.values():
-            if v is None:
+            if v is _MISSING:
                 hianyzo = hianyzo + 1
+
         if hianyzo > 0:
             ertekek_szama = oszlopok_szama - hianyzo
             raise CsvValueError('Tul keves ertek a sorban: ' + str(ertekek_szama) + ', de ' + str(oszlopok_szama) + ' kellene', line_number=self.reader.line_num)
-
-        return self._process_row(row)
 
     def __iter__(self):
         return self
