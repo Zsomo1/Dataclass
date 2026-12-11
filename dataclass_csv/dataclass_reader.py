@@ -239,6 +239,10 @@ class DataclassReader:
                     line_number=self.reader.line_num,
                 ) from e
             else:
+                if 'min' in field.metadata and transformed_value < field.metadata['min']:
+                    raise CsvValueError('A ' + field.name + ' mezo erteke (' + str(transformed_value) + ') kisebb mint a minimum: ' + str(field.metadata['min']), line_number=self.reader.line_num)
+                if 'max' in field.metadata and transformed_value > field.metadata['max']:
+                    raise CsvValueError('A ' + field.name + ' mezo erteke (' + str(transformed_value) + ') nagyobb mint a maximum: ' + str(field.metadata['max']), line_number=self.reader.line_num)
                 values.append(transformed_value)
         return self.cls(*values)
 
