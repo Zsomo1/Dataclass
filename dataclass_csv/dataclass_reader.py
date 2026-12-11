@@ -34,6 +34,12 @@ class DataclassReader:
         if cls is None or not dataclasses.is_dataclass(cls):
             raise ValueError('cls argument needs to be a dataclass.')
 
+        for f_ in dataclasses.fields(cls):
+            if 'on_empty' in f_.metadata:
+                opcio = f_.metadata['on_empty']
+                if opcio != 'default' and opcio != 'none' and opcio != 'error':
+                    raise ValueError('Hibas on_empty ertek: ' + str(opcio))
+
         self.cls = cls
         self.optional_fields = self._get_optional_fields()
         self.field_mapping = {}
@@ -111,6 +117,17 @@ class DataclassReader:
                     keyerror_message = f'The value for the mapped column `{key}` is missing in the CSV file'
                 raise KeyError(keyerror_message)
         else:
+            if value == '' and 'on_empty' in field.metadata:
+                opcio = field.metadata['on_empty']
+                if opcio == 'none':
+                    return None
+                elif opcio == 'default':
+                    if field.name in self.optional_fields:
+                        return self._get_default_value(field)
+                    else:
+                        raise ValueError(f'A {field.name} mezo ures es nincs alapertelmezett erteke')
+                else:
+                    raise ValueError(f'A {field.name} mezo nem lehet ures')
             if not value and field.name in self.optional_fields:
                 return self._get_default_value(field)
             elif not value and field.name not in self.optional_fields:
@@ -167,6 +184,10 @@ class DataclassReader:
                 value = self._get_value(row, field)
             except ValueError as ex:
                 raise CsvValueError(ex, line_number=self.reader.line_num) from None
+
+            if value is None and field.metadata.get('on_empty') == 'none':
+                values.append(None)
+                continue
 
             if not value and field.default is None:
                 values.append(None)
