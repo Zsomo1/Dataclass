@@ -45,7 +45,7 @@ class DataclassReader:
         self.field_mapping = {}
 
         self.reader = csv.DictReader(
-            f, fieldnames, restkey, restval, dialect, *args, **kwds
+            f, fieldnames, None, None, dialect, *args, **kwds
         )
 
     def _get_optional_fields(self):
@@ -244,6 +244,21 @@ class DataclassReader:
 
     def __next__(self):
         row = next(self.reader)
+        oszlopok_szama = len(self.reader.fieldnames)
+
+        if None in row:
+            ertekek_szama = oszlopok_szama + len(row[None])
+            raise CsvValueError('Tul sok ertek a sorban: ' + str(ertekek_szama) + ', de ' + str(oszlopok_szama) + ' kellene', line_number=self.reader.line_num)
+        
+        hianyzo = 0
+
+        for v in row.values():
+            if v is None:
+                hianyzo = hianyzo + 1
+        if hianyzo > 0:
+            ertekek_szama = oszlopok_szama - hianyzo
+            raise CsvValueError('Tul keves ertek a sorban: ' + str(ertekek_szama) + ', de ' + str(oszlopok_szama) + ' kellene', line_number=self.reader.line_num)
+
         return self._process_row(row)
 
     def __iter__(self):
